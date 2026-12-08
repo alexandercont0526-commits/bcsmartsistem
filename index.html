@@ -194,6 +194,8 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
 .two{display:grid;gap:0 14px;grid-template-columns:1fr}
 .q-nav{display:flex;justify-content:space-between;gap:10px;margin-top:26px;flex-wrap:wrap}
 .q-nav .btn[disabled]{opacity:.4;cursor:not-allowed;transform:none}
+.q-priv{font-size:.85rem;margin-top:16px}
+.trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .q-err{color:#ff8a8a;font-size:.9rem;margin:14px 0 0;min-height:1.2em}
 .q-sum{border-radius:24px;border:1px solid rgba(63,224,208,.3);background:linear-gradient(160deg,#0d2a44,#0a1a28);padding:22px;align-self:start;min-width:0}
 .q-sum h3{font-size:1rem;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -358,16 +360,19 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
 
         <div class="q-step" id="q-s3" hidden>
           <h3>¿A quién le respondemos?</h3>
-          <p>Solo lo usamos para darte tu cotización.</p>
+          <p>Solo lo usamos para responder tu cotización.</p>
           <div class="two">
             <div class="field"><label for="q-name">Tu nombre</label><input class="txt" id="q-name" autocomplete="name" placeholder="Ej. María Pérez"></div>
             <div class="field"><label for="q-city">Provincia o ciudad</label><input class="txt" id="q-city" autocomplete="address-level2" placeholder="Ej. Santiago"></div>
           </div>
+          <div class="field"><label for="q-tel">Tu WhatsApp</label><input class="txt" id="q-tel" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" placeholder="Ej. 809 555 1234"></div>
+          <div class="trap" aria-hidden="true"><label for="q-web">No llenes este campo</label><input id="q-web" tabindex="-1" autocomplete="off"></div>
           <div class="field">
             <span class="lbl">¿Para cuándo?</span>
             <div class="chipset" data-key="cuando" data-single></div>
           </div>
           <div class="field"><label for="q-note">Algo más que debamos saber (opcional)</label><textarea class="txt" id="q-note" placeholder="Ej. Quiero ver las cámaras desde mi celular y el de mi esposo"></textarea></div>
+          <p class="q-priv">Al enviar, guardamos tus datos para responder tu cotización. Puedes pedir que los borremos.</p>
         </div>
 
         <div class="q-step q-done" id="q-s4" hidden>
@@ -464,6 +469,8 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
 /* ---------- Cotizador ---------- */
 (function(){
   var WA = '18097674597';
+  var GUARDAR = '__GUARDAR__'; // hoja de Google donde quedan las cotizaciones
+  var abierta = Date.now(), codigo = '', ultimo = '';
   var SVC = {
     cam:{name:'Cámaras de seguridad',f:[
       {k:'n',label:'¿Cuántas cámaras?',type:'num',def:4,min:1,max:32,unit:'cámaras'},
@@ -590,6 +597,22 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
     return L.join('\n');
   }
 
+  function telefono(){
+    var d=$('q-tel').value.replace(/\D/g,'');
+    return d.length===10 ? '1'+d : d.length>10 && d.length<=15 ? d : '';
+  }
+  // Guarda una copia. Si falla, WhatsApp se abre de todos modos.
+  function guardar(){
+    try {
+      if (!codigo){ var b=new Uint8Array(12); crypto.getRandomValues(b); codigo=Array.prototype.map.call(b,function(n){ return (n<16?'0':'')+n.toString(16); }).join(''); }
+      var d={accion:'guardar', id:codigo, nombre:$('q-name').value.trim().slice(0,80), whatsapp:telefono(), ciudad:$('q-city').value.trim().slice(0,80), lugar:st.lugar||'', cuando:st.cuando||'',
+        servicios:st.sel.map(function(k){ var t=detailText(k); return SVC[k].name+(t.length?': '+t.join(', '):''); }).join('\n').slice(0,1500), nota:$('q-note').value.trim().slice(0,800), web:$('q-web').value};
+      var igual=JSON.stringify(d); if (igual===ultimo) return; ultimo=igual;
+      d.tardo=Date.now()-abierta;
+      fetch(GUARDAR,{method:'POST',mode:'no-cors',keepalive:true,credentials:'omit',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(d)}).catch(function(){ ultimo=''; });
+    } catch(e){}
+  }
+
   function render(){
     // progreso y pasos
     [1,2,3,4].forEach(function(n){ var el=$('q-s'+n); if(el) el.hidden = st.step!==n; });
@@ -628,10 +651,12 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
   $('q-back').addEventListener('click', function(){ go(st.step===4 ? 3 : st.step-1); });
   $('q-send').addEventListener('click', function(e){
     if (!$('q-name').value.trim()){ e.preventDefault(); $('q-err').textContent='Escribe tu nombre para que sepamos a quién responder.'; $('q-name').focus(); return; }
+    if (!telefono()){ e.preventDefault(); $('q-err').textContent='Escribe tu WhatsApp completo, con el 809, 829 o 849.'; if (st.step!==3) go(3); $('q-tel').focus(); return; }
+    guardar();
     $('q-send').href = 'https://wa.me/'+WA+'?text='+encodeURIComponent(message());
     setTimeout(function(){ st.step=4; render(); }, 300);
   });
-  ['q-name','q-city','q-note'].forEach(function(id){ $(id).addEventListener('input', function(){ $('q-err').textContent=''; render(); }); });
+  ['q-name','q-tel','q-city','q-note'].forEach(function(id){ $(id).addEventListener('input', function(){ $('q-err').textContent=''; render(); }); });
 
   // Botón "Cotizar esto" en cada tarjeta de servicio
   document.querySelectorAll('.card[data-svc]').forEach(function(card){
