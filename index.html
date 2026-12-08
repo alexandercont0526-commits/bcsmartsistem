@@ -491,6 +491,11 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
   var WA = '18097674597';
   var GUARDAR = 'https://script.google.com/macros/s/AKfycbxa_-dcWG0xVhYZS0uLO8ZbAcZ2grX-VrSVkaviBgKjNYUG89kEzi1YLcbcgnkxunFbnw/exec'; // hoja de Google donde quedan las cotizaciones
   var abierta = Date.now(), codigo = '', ultimo = '';
+  var ESPERAS = [3000, 15000, 60000]; // pausas antes de cada reintento
+  var pendiente = null, enviando = false, reloj = 0;
+  try { codigo = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(12)), function(n){ return (n<16?'0':'')+n.toString(16); }).join(''); } catch(e){}
+  // Número corto: son los primeros 6 caracteres del id que se manda a la hoja.
+  var numero = codigo ? 'BC-'+codigo.slice(0,6).toUpperCase() : '';
   var SVC = {
     cam:{name:'Cámaras de seguridad',f:[
       {k:'n',label:'¿Cuántas cámaras?',type:'num',def:4,min:1,max:32,unit:'cámaras'},
@@ -603,6 +608,7 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
 
   function message(){
     var L=['Hola BC Smart Sistem, quiero una cotización.',''];
+    if (numero) L.push('*Cotización:* '+numero);
     var name=$('q-name').value.trim(), city=$('q-city').value.trim(), note=$('q-note').value.trim();
     if (name) L.push('*Nombre:* '+name);
     if (city) L.push('*Ubicación:* '+city);
@@ -624,14 +630,35 @@ input.txt:focus,textarea.txt:focus,select.txt:focus{outline:none;border-color:va
   // Guarda una copia. Si falla, WhatsApp se abre de todos modos.
   function guardar(){
     try {
-      if (!codigo){ var b=new Uint8Array(12); crypto.getRandomValues(b); codigo=Array.prototype.map.call(b,function(n){ return (n<16?'0':'')+n.toString(16); }).join(''); }
       var d={accion:'guardar', id:codigo, nombre:$('q-name').value.trim().slice(0,80), whatsapp:telefono(), ciudad:$('q-city').value.trim().slice(0,80), lugar:st.lugar||'', cuando:st.cuando||'',
         servicios:st.sel.map(function(k){ var t=detailText(k); return SVC[k].name+(t.length?': '+t.join(', '):''); }).join('\n').slice(0,1500), nota:$('q-note').value.trim().slice(0,800), web:$('q-web').value};
       var igual=JSON.stringify(d); if (igual===ultimo) return; ultimo=igual;
       d.tardo=Date.now()-abierta;
-      fetch(GUARDAR,{method:'POST',mode:'no-cors',keepalive:true,credentials:'omit',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(d)}).catch(function(){ ultimo=''; });
+      pendiente={cuerpo:JSON.stringify(d), fallos:0};
+      enviar();
     } catch(e){}
   }
+  // Un envío a la vez. Los reintentos llevan el mismo id para que la hoja no los repita.
+  function enviar(){
+    clearTimeout(reloj);
+    if (!pendiente || enviando || navigator.onLine===false) return;
+    var p=pendiente, ctl=new AbortController(), corte=setTimeout(function(){ ctl.abort(); }, 30000);
+    enviando=true;
+    fetch(GUARDAR,{method:'POST',keepalive:true,credentials:'omit',signal:ctl.signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:p.cuerpo})
+      .then(function(r){ return r.text().then(function(t){
+        var j=null; try { j=JSON.parse(t); } catch(e){}
+        return r.ok && !(j && (j.ok===false || j.error));
+      }); })
+      .catch(function(){ return false; })
+      .then(function(bien){
+        clearTimeout(corte); enviando=false;
+        if (pendiente!==p) return enviar(); // el cliente la editó mientras se enviaba
+        if (bien) pendiente=null;
+        else if (p.fallos<ESPERAS.length) reloj=setTimeout(enviar, ESPERAS[p.fallos++]);
+        else { pendiente=null; ultimo=''; } // al tocar Enviar otra vez se intenta de nuevo
+      });
+  }
+  window.addEventListener('online', enviar);
 
   function render(){
     // progreso y pasos
